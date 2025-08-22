@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Expenses (Single File)</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="data:,">
+<style>*{box-sizing:border-box}html,body{height:100%}html{background:#0b1220;color:#e5e7eb}
+body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,'Helvetica Neue',Arial}
+:root{--bg:#0b1220;--card:#0f172a;--muted:#94a3b8;--accent:#22c55e;--border:#1f2937}
+.app-header{position:sticky;top:0;padding:env(safe-area-inset-top) 16px 12px;background:var(--card);display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);z-index:10}
+.app-header h1{margin:0;font-size:20px}
+.header-actions{display:flex;gap:8px}
+.button,.secondary,button{appearance:none;border:none;border-radius:10px;padding:10px 12px;background:#1f2937;color:#fff}
+.secondary{background:#111827}
+.tabs{position:sticky;top:56px;background:var(--card);display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px;border-bottom:1px solid var(--border);z-index:9}
+.tab{padding:10px;border-radius:10px;background:#111827;color:#cbd5e1}
+.tab.active{background:#1f2937;color:#fff;border:1px solid #334155}
+.view{padding:16px;max-width:1000px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin:10px 0}
+.grid{display:grid;gap:10px}
+.grid.cols-2{grid-template-columns:repeat(2,1fr)} .grid.cols-3{grid-template-columns:repeat(3,1fr)}
+@media (max-width:800px){.grid.cols-2,.grid.cols-3{grid-template-columns:1fr}}
+label{display:block;color:var(--muted);font-size:13px;margin-bottom:6px}
+input,select{width:100%;background:#0b1220;border:1px solid #1f2937;border-radius:10px;color:#e5e7eb;padding:10px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:10px;border-bottom:1px solid var(--border);text-align:left}
+th{color:#cbd5e1;font-weight:600;background:#0b1220}
+.kpi{display:flex;gap:12px;flex-wrap:wrap}
+.kpi .pill{background:#111827;border:1px solid #1f2937;border-radius:999px;padding:10px 14px}
+.kpi .good{border-color:#14532d} .kpi .bad{border-color:#4c0519}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+hr{border:none;border-top:1px solid var(--border);margin:12px 0}
+small.muted{color:var(--muted)} .warning{color:#fecaca} .success{color:#bbf7d0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px}
+dt{color:#94a3b8}
+canvas{width:100%;max-width:100%;height:260px}
+.app-footer{padding:12px 16px; color:#94a3b8; padding-bottom:calc(12px + env(safe-area-inset-bottom));}
+.filter{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.chip{border:1px solid var(--border);background:#111827;padding:8px 10px;border-radius:999px;cursor:pointer}
+.chip.active{outline:1px solid #334155}
+</style>
+<body>
+
+  <header class="app-header">
+    <h1>Expenses</h1>
+    <div class="header-actions">
+      <button id="exportBtn" class="secondary">Export</button>
+      <label for="importFile" class="button secondary">Import</label>
+      <input id="importFile" type="file" accept="application/json" hidden />
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button class="tab active" data-tab="dashboard">Dashboard</button>
+    <button class="tab" data-tab="transactions">Transactions</button>
+    <button class="tab" data-tab="categories">Categories/Budget</button>
+    <button class="tab" data-tab="settings">Settings</button>
+  </nav>
+
+  <main id="view" class="view"></main>
+
+  <footer class="app-footer" id="a2hs">
+    <p>Tip: In Safari, use <b>Share → Add to Home Screen</b> for app mode.</p>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+  <script>
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
+    if (isStandalone) document.getElementById('a2hs').style.display = 'none';
+    if ('serviceWorker' in navigator) {
+      addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js'));
+    }
+  </script>
+
+<script>
+const $=(s,el=document)=>el.querySelector(s), $$=(s,el=document)=>[...el.querySelectorAll(s)];
+const fmt=(n,curr)=> (Number(n)||0).toLocaleString(undefined,{style:'currency',currency:curr||'USD'});
+const today=()=> new Date().toISOString().slice(0,10);
+const STORE='expenses_state20250822-182851';
+let state = JSON.parse(localStorage.getItem(STORE)||'null') || {
+  categories: [{name:'Groceries',budget:0},{name:'Dining',budget:0},{name:'Bills',budget:0},{name:'Transport',budget:0},{name:'Fun',budget:0}],
+  transactions: [],
+  settings: { currency: null }
+};
+const save=()=>localStorage.setItem(STORE, JSON.stringify(state));
+const view = $('#view');
+document.querySelector('.tabs').addEventListener('click', (e)=>{ if(!e.target.classList.contains('tab')) return;
+  $$('.tab').forEach(t=>t.classList.remove('active')); e.target.classList.add('active'); render(e.target.dataset.tab);
+});
+function render(tab){ view.innerHTML = (
+  tab==='transactions'? viewTransactions():
+  tab==='categories'? viewCategories():
+  tab==='settings'? viewSettings():
+  viewDashboard()
+); wire(tab); if(tab==='dashboard') drawChart(); }
+function currency(){return state.settings.currency || (Intl.NumberFormat().resolvedOptions().currency || 'USD');}
+function calcThisMonth(){ const ym = new Date().toISOString().slice(0,7);
+  const tx = state.transactions.filter(t=> (t.date||'').startsWith(ym));
+  const spend = tx.filter(t=>Number(t.amount)<0).reduce((a,t)=>a+Number(t.amount),0);
+  const income = tx.filter(t=>Number(t.amount)>0).reduce((a,t)=>a+Number(t.amount),0);
+  const byCat={}; tx.forEach(t=>{byCat[t.category]= (byCat[t.category]||0)+Number(t.amount);});
+  const top = Object.entries(byCat).sort((a,b)=> (Math.abs(b[1])-Math.abs(a[1])) ).slice(0,5);
+  return {spend, income, top};
+}
+function viewDashboard(){ const m=calcThisMonth(); const net = m.income + m.spend;
+  const topList = m.top.map(([c,v])=>`<li>${c}: <b>${fmt(v, currency())}</b></li>`).join('') || '<li><small class="muted">No data yet.</small></li>';
+  return `<section class="card"><h2>This Month</h2>
+    <div class="kpi">
+      <div class="pill">Spend: <b>${fmt(m.spend, currency())}</b></div>
+      <div class="pill">Income: <b>${fmt(m.income, currency())}</b></div>
+      <div class="pill ${net>=0? 'good':'bad'}">Net: <b>${fmt(net, currency())}</b></div>
+    </div>
+  </section>
+  <section class="card"><h3>Last 6 months (spend)</h3><canvas id="chart" width="800" height="260"></canvas></section>
+  <section class="card"><h3>Top Categories</h3><ul>${topList}</ul></section>`;
+}
+function txForm(){ const opts = state.categories.map(c=>`<option value="${c.name}">${c.name}</option>`).join('');
+  return `<form id="txForm" class="grid cols-3">
+    <div><label>Date</label><input name="date" type="date" value="${today()}"></div>
+    <div><label>Description</label><input name="description" placeholder="e.g., Costco"></div>
+    <div><label>Category</label><select name="category">${opts}</select></div>
+    <div><label>Amount (+ income, - expense)</label><input name="amount" type="number" step="0.01" placeholder="-45.67"></div>
+    <div><label>Account</label><input name="account" placeholder="Optional"></div>
+    <div class="actions"><button class="button">Add</button></div>
+  </form>`;
+}
+function txTable(filtered){ if(!filtered.length) return '<small class="muted">No transactions yet.</small>';
+  const rows = filtered.slice().reverse().map(t=>`<tr><td>${t.date}</td><td>${t.description||''}</td><td>${t.category||''}</td><td>${fmt(t.amount, currency())}</td><td>${t.account||''}</td></tr>`).join('');
+  return `<table><thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th><th>Account</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+function viewTransactions(){
+  const ym = new Date().toISOString().slice(0,7);
+  const filter = (mode)=> state.transactions.filter(t=> mode==='all'? true : mode==='last'? isLastMonth(t.date) : (t.date||'').startsWith(ym));
+  return `<section class="card"><h2>Transactions</h2>
+    ${txForm()}
+    <hr>
+    <div class="filter">
+      <span class="chip" data-mode="month">This Month</span>
+      <span class="chip" data-mode="last">Last Month</span>
+      <span class="chip active" data-mode="all">All</span>
+      <input id="search" placeholder="Search description/category" style="flex:1;min-width:160px">
+    </div>
+    <div id="txList">${txTable(filter('all'))}</div>
+  </section>`;
+}
+function isLastMonth(dateStr){ if(!dateStr) return false;
+  const d=new Date(dateStr+'T00:00:00'); const now=new Date(); const lm=new Date(now.getFullYear(), now.getMonth()-1, 1);
+  return d.getFullYear()===lm.getFullYear() && d.getMonth()===lm.getMonth();
+}
+function viewCategories(){
+  const rows = state.categories.map((c,i)=>`<tr>
+    <td><input data-cat="name" data-i="${i}" value="${c.name}"></td>
+    <td><input type="number" step="0.01" data-cat="budget" data-i="${i}" value="${c.budget||0}"></td>
+    <td>${fmt(actualFor(c.name), currency())}</td>
+    <td class="${actualFor(c.name)<=Number(c.budget||0)?'success':'warning'}">${fmt(actualFor(c.name)-Number(c.budget||0), currency())}</td>
+  </tr>`).join('');
+  return `<section class="card"><h2>Categories & Monthly Budget</h2>
+    <table><thead><tr><th>Category</th><th>Budget</th><th>Actual (This Month)</th><th>Δ</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="actions" style="margin-top:10px"><button id="addCat">Add Category</button></div>
+  </section>`;
+}
+function actualFor(cat){ const ym=new Date().toISOString().slice(0,7);
+  return state.transactions.filter(t=>(t.category===cat)&& (t.date||'').startsWith(ym)).reduce((a,t)=>a+Number(t.amount||0),0);
+}
+function viewSettings(){
+  return `<section class="card"><h2>Settings</h2>
+    <div class="grid cols-2">
+      <div><label>Currency (leave blank for auto)</label><input id="curr" placeholder="e.g., USD" value="${state.settings.currency||''}"></div>
+      <div class="actions"><button id="saveSettings">Save</button></div>
+    </div>
+    <hr>
+    <small class="muted">Data is saved locally in this browser. Use Export/Import to move devices.</small>
+  </section>`;
+}
+function drawChart(){
+  const c = document.getElementById('chart'); if(!c) return;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0,0,c.width,c.height);
+  const now = new Date(); const labels=[]; const values=[];
+  for(let i=5;i>=0;i--){ const d=new Date(now.getFullYear(), now.getMonth()-i, 1);
+    const ym = d.toISOString().slice(0,7); labels.push(ym);
+    const sum = state.transactions.filter(t=> (t.date||'').startsWith(ym) && Number(t.amount)<0).reduce((a,t)=>a+Number(t.amount),0);
+    values.push(sum);
+  }
+  const m=30,w=c.width-m*2,h=c.height-m*2;
+  const minY = Math.min(...values, 0), maxY = 0;
+  const sx = x => m + x*(w/5), sy = y => m + h - ((y-minY)/(maxY-minY||1))*h;
+  ctx.strokeStyle='#334155'; ctx.beginPath(); ctx.moveTo(m,m); ctx.lineTo(m,m+h); ctx.lineTo(m+w,m+h); ctx.stroke();
+  ctx.strokeStyle='#22c55e'; ctx.beginPath(); values.forEach((v,i)=>{const X=sx(i), Y=sy(v); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y);}); ctx.stroke();
+  ctx.fillStyle='#22c55e'; values.forEach((v,i)=>{const X=sx(i), Y=sy(v); ctx.beginPath(); ctx.arc(X,Y,3,0,6.283); ctx.fill();});
+  ctx.fillStyle='#cbd5e1'; labels.forEach((lab,i)=> ctx.fillText(lab.slice(2), sx(i)-10, m+h+18));
+}
+function wire(tab){
+  document.getElementById('exportBtn')?.addEventListener('click', ()=>{
+    const blob = new Blob([JSON.stringify(state,null,2)], {type:'application/json'});
+    const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob), download: 'expenses-data.json'});
+    a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  });
+  document.getElementById('importFile')?.addEventListener('change', (e)=>{ const f=e.target.files[0]; if(!f) return; const r=new FileReader();
+    r.onload=()=>{ try{ state=JSON.parse(r.result); save(); render(document.querySelector('.tab.active').dataset.tab); }catch{ alert('Invalid file'); } }; r.readAsText(f);
+  });
+  if(tab==='transactions'){
+    document.getElementById('txForm')?.addEventListener('submit', (e)=>{ e.preventDefault(); const f=new FormData(e.target);
+      const t={ id:crypto.randomUUID(), date:f.get('date')||today(), description:f.get('description')||'', category:f.get('category')||'', amount:Number(f.get('amount')||0), account:f.get('account')||'' };
+      if(!t.amount){ alert('Amount required'); return; } state.transactions.push(t); save(); render('transactions');
+    });
+    const list = document.getElementById('txList'); const search = document.getElementById('search'); let mode='all';
+    $$('.chip').forEach(ch=> ch.addEventListener('click', ()=>{ $$('.chip').forEach(x=>x.classList.remove('active')); ch.classList.add('active'); mode=ch.dataset.mode; redraw(); }));
+    search.addEventListener('input', redraw);
+    function redraw(){ const ym=new Date().toISOString().slice(0,7);
+      const inMode = (t)=> mode==='all'?true: mode==='last'? isLastMonth(t.date) : (t.date||'').startsWith(ym);
+      const q=search.value.toLowerCase();
+      const filt = state.transactions.filter(t=> inMode(t) && ( (t.description||'').toLowerCase().includes(q) || (t.category||'').toLowerCase().includes(q) ));
+      list.innerHTML = txTable(filt);
+    }
+  }
+  if(tab==='categories'){
+    document.getElementById('addCat')?.addEventListener('click', ()=>{ state.categories.push({name:'New Category', budget:0}); save(); render('categories'); });
+    $$('[data-cat]').forEach(inp=> inp.addEventListener('change', e=>{ const i=+e.target.dataset.i; const k=e.target.dataset.cat;
+      state.categories[i][k] = (k==='budget') ? Number(e.target.value||0) : e.target.value; save();
+    }));
+  }
+  if(tab==='settings'){
+    document.getElementById('saveSettings')?.addEventListener('click', ()=>{ const v=document.getElementById('curr').value.trim().toUpperCase(); state.settings.currency = v||null; save(); alert('Saved.'); });
+  }
+}
+render('dashboard');
+</script>
+</body></html>
